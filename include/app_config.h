@@ -1,0 +1,20 @@
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+/* Copy this file's values from your deployment configuration. */
+#define APP_WIFI_SSID       "CHANGE_ME"
+#define APP_WIFI_PASSWORD   "CHANGE_ME"
+
+#define APP_NTP_SERVER      "pool.ntp.org"
+#define APP_GMT_OFFSET_SEC  0
+#define APP_SLEEP_MINUTES   5ULL
+
+/* Must match the receiver (raw LoRa P2P, not LoRaWAN). */
+#define APP_LORA_FREQUENCY_MHZ  915.0f
+#define APP_LORA_BANDWIDTH_KHZ  125.0f
+#define APP_LORA_SPREADING      9
+#define APP_LORA_CODING_RATE    7
+#define APP_LORA_SYNC_WORD      0x12
+#define APP_LORA_TX_POWER_DBM   14
+
+#endif
