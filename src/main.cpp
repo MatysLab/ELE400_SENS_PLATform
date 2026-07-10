@@ -1,7 +1,8 @@
-/*
- * Clean Room IoT sensor firmware
- * Author: Matys Labbee
- * Date: 2026-07-10
+/**
+ * @file main.cpp
+ * @brief Low-power firmware state machine for the clean-room sensor node.
+ * @author Matys Labbee
+ * @date 2026-07-10
  */
 #include <Arduino.h>
 #include <RadioLib.h>

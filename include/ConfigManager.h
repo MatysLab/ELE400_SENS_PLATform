@@ -1,3 +1,9 @@
+/**
+ * @file ConfigManager.h
+ * @brief Public interface for persistent sensor-node configuration.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef CONFIG_MANAGER_H
 #define CONFIG_MANAGER_H
 #include <Arduino.h>

@@ -1,3 +1,9 @@
+/**
+ * @file SPS30.c
+ * @brief Lightweight I2C driver for the Sensirion SPS30 particle sensor.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #include "SPS30.h"
 
 #include <stddef.h>

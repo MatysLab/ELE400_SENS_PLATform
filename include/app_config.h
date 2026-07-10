@@ -1,3 +1,9 @@
+/**
+ * @file app_config.h
+ * @brief Compile-time defaults used before settings are stored in NVS.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 

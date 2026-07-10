@@ -1,3 +1,9 @@
+/**
+ * @file Battery.cpp
+ * @brief Battery ADC acquisition, calibration, and 2S charge estimation.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #include "Battery.h"
 
 #include <Arduino.h>

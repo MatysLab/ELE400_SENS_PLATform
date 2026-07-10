@@ -1,4 +1,9 @@
-/* Binary LoRa protocol authored by Matys Labbee, 2026-07-10. */
+/**
+ * @file SensorProtocol.h
+ * @brief Portable packed LoRa frame, CRC, scaling, and status helpers.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef SENSOR_PROTOCOL_H
 #define SENSOR_PROTOCOL_H
 #include <math.h>

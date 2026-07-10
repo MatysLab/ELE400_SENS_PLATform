@@ -1,3 +1,9 @@
+/**
+ * @file Battery.h
+ * @brief Public battery-monitoring interface and 2S voltage thresholds.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef BATTERY_H
 #define BATTERY_H
 

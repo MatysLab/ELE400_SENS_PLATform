@@ -1,3 +1,9 @@
+/**
+ * @file wio_lora.h
+ * @brief Wio-SX1262 module identity and board-level pin mapping.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef WIO_LORA_H
 #define WIO_LORA_H
 

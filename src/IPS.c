@@ -1,3 +1,9 @@
+/**
+ * @file IPS.c
+ * @brief I2C particle-sensor frame acquisition and validation.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #include "IPS.h"
 
 #include <stddef.h>

@@ -1,3 +1,9 @@
+/**
+ * @file IPS.h
+ * @brief Public interface for the existing I2C particle-sensor protocol.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef IPS_H
 #define IPS_H
 

@@ -1,3 +1,9 @@
+/**
+ * @file SPS30.h
+ * @brief Public interface for the Sensirion SPS30 particle sensor.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef SPS30_H
 #define SPS30_H
 

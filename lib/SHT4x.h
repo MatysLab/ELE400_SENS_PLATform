@@ -1,3 +1,9 @@
+/**
+ * @file SHT4x.h
+ * @brief Public interface for SHT4x temperature and humidity sensors.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef SHT4X_H
 #define SHT4X_H
 

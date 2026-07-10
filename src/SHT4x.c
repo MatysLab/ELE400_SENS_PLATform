@@ -1,3 +1,9 @@
+/**
+ * @file SHT4x.c
+ * @brief I2C driver for SHT4x temperature and humidity sensors.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #include "SHT4x.h"
 
 #include <math.h>

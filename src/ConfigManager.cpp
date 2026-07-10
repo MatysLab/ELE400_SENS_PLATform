@@ -1,3 +1,9 @@
+/**
+ * @file ConfigManager.cpp
+ * @brief Persistent NVS and serial configuration management.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #include "ConfigManager.h"
 #include <Preferences.h>
 #include "app_config.h"

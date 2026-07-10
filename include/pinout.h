@@ -1,3 +1,9 @@
+/**
+ * @file pinout.h
+ * @brief ESP32-C3FH4 application pin assignments from the board schematic.
+ * @author Matys Labbee
+ * @date 2026-07-10
+ */
 #ifndef PROJECT_PINOUT_H
 #define PROJECT_PINOUT_H
 
