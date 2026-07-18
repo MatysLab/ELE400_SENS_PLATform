@@ -7,13 +7,21 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-/* Copy this file's values from your deployment configuration. */
+/* Local credentials override these placeholders and are excluded from Git. */
+#if __has_include("local_secrets.h")
+#include "local_secrets.h"
+#else
 #define APP_WIFI_SSID       "CHANGE_ME"
 #define APP_WIFI_PASSWORD   "CHANGE_ME"
+#endif
+#define APP_WIFI_CONNECT_TIMEOUT_MS 45000U
 
 #define APP_NTP_SERVER      "pool.ntp.org"
-#define APP_GMT_OFFSET_SEC  0
-#define APP_SLEEP_MINUTES   5ULL
+#define APP_TIMEZONE        "EST5EDT,M3.2.0,M11.1.0"
+#define APP_SLEEP_SECONDS   30U
+
+/* Set to 1 after the Wio-SX1262 module is installed on the board. */
+#define APP_LORA_ENABLED    0
 
 /* Must match the receiver (raw LoRa P2P, not LoRaWAN). */
 #define APP_LORA_FREQUENCY_MHZ  915.0f

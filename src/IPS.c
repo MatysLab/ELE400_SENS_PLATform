@@ -11,6 +11,7 @@
 
 #include "driver/i2c.h"
 #include "esp_err.h"
+#include "SensorI2C.h"
 
 /* ESP32 I2C controller and PMSA003I frame constants. */
 #define IPS_I2C_PORT        I2C_NUM_0
@@ -45,26 +46,8 @@ ips_status_t ips_begin_address(int sda_pin, int scl_pin,
         return IPS_ERROR_INVALID_ARGUMENT;
     }
 
-    /* Configure the ESP32 as an I2C master with internal pull-up resistors. */
-    const i2c_config_t config = {
-        .mode = I2C_MODE_MASTER,
-        .sda_io_num = (gpio_num_t)sda_pin,
-        .scl_io_num = (gpio_num_t)scl_pin,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE,
-        .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = frequency_hz,
-        .clk_flags = 0
-    };
-
-    /* Allow setup() to call begin again after changing pins or clock. */
-    if (s_initialized) {
-        (void)i2c_driver_delete(IPS_I2C_PORT);
-        s_initialized = false;
-    }
-
-    /* Apply the bus configuration, then install the ESP-IDF I2C driver. */
-    if (i2c_param_config(IPS_I2C_PORT, &config) != ESP_OK ||
-        i2c_driver_install(IPS_I2C_PORT, config.mode, 0, 0, 0) != ESP_OK) {
+    /* Join the bus already initialized by SHT4x, or install it if needed. */
+    if (sensor_i2c_begin(sda_pin, scl_pin, frequency_hz) != ESP_OK) {
         return IPS_ERROR_I2C;
     }
 

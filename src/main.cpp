@@ -9,6 +9,7 @@
 #include <SPI.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <time.h>
 
 #include "IPS.h"
@@ -86,11 +87,140 @@ static SPIClass loraSpi(FSPI);
 static SX1262 radio = new Module(WIO_LORA_PIN_NSS, WIO_LORA_PIN_DIO1,
                                  WIO_LORA_PIN_RESET, WIO_LORA_PIN_BUSY,
                                  loraSpi);
+static volatile uint8_t lastWifiDisconnectReason = 0;
+
+static void onWifiDisconnected(WiFiEvent_t event, WiFiEventInfo_t info) {
+    (void)event;
+    lastWifiDisconnectReason = info.wifi_sta_disconnected.reason;
+}
 
 static const char *sensorName() {
     if (data.sensor == PmSensor::SPS30) return "SPS30";
     if (data.sensor == PmSensor::IPS_EXISTING) return "IPS";
     return "NONE";
+}
+
+static bool configureLowestWifiPower() {
+    /*
+     * WiFi.mode() starts the driver synchronously, but Arduino records the
+     * STA_STARTED event asynchronously. Allow that event to arrive before
+     * applying the power settings, otherwise the Arduino wrapper can reject
+     * them. This runs before scanning or associating with an access point.
+     */
+    delay(150);
+    const bool txPowerSet = WiFi.setTxPower(WIFI_POWER_MINUS_1dBm);
+    const bool modemSleepSet = WiFi.setSleep(WIFI_PS_MAX_MODEM);
+    Serial.printf("Wi-Fi TX power: -1 dBm (%s)\n",
+                  txPowerSet ? "configured" : "configuration failed");
+    Serial.printf("Wi-Fi power saving: maximum modem sleep (%s)\n",
+                  modemSleepSet ? "configured" : "configuration failed");
+    return txPowerSet && modemSleepSet;
+}
+
+static const char *wifiAuthName(wifi_auth_mode_t authMode) {
+    switch (authMode) {
+        case WIFI_AUTH_OPEN: return "open";
+        case WIFI_AUTH_WEP: return "WEP";
+        case WIFI_AUTH_WPA_PSK: return "WPA";
+        case WIFI_AUTH_WPA2_PSK: return "WPA2";
+        case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2";
+        case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2-Enterprise";
+        case WIFI_AUTH_WPA3_PSK: return "WPA3";
+        case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3";
+        default: return "unknown";
+    }
+}
+
+static void scanWifiAtBoot() {
+    Serial.println("Scanning for Wi-Fi networks...");
+    WiFi.mode(WIFI_STA);
+    (void)configureLowestWifiPower();
+    WiFi.disconnect(false, false);
+    delay(100);
+
+    /* Passive scanning listens for beacons without transmitting probe frames. */
+    const int16_t count = WiFi.scanNetworks(false, true, true);
+    if (count < 0) {
+        Serial.printf("Wi-Fi scan failed: %d\n", count);
+    } else if (count == 0) {
+        Serial.println("No Wi-Fi networks found");
+    } else {
+        Serial.printf("Found %d Wi-Fi network%s:\n", count,
+                      count == 1 ? "" : "s");
+        for (int16_t i = 0; i < count; ++i) {
+            Serial.printf("%2d. %-32s RSSI=%4d dBm  channel=%2d  security=%s%s\n",
+                          i + 1, WiFi.SSID(i).c_str(), WiFi.RSSI(i),
+                          WiFi.channel(i), wifiAuthName(WiFi.encryptionType(i)),
+                          WiFi.SSID(i) == settings.wifiSsid ? "  <-- configured" : "");
+        }
+    }
+
+    WiFi.scanDelete();
+}
+
+static void connectWifiAndSyncTimeAtBoot() {
+    Serial.printf("Connecting to Wi-Fi: %s\n", settings.wifiSsid.c_str());
+    lastWifiDisconnectReason = 0;
+    const bool connectionPowerSet = WiFi.setTxPower(WIFI_POWER_8_5dBm);
+    WiFi.setSleep(WIFI_PS_NONE);
+    Serial.printf("Wi-Fi connection TX power: 8.5 dBm (%s)\n",
+                  connectionPowerSet ? "configured" : "configuration failed");
+    WiFi.begin(settings.wifiSsid.c_str(), settings.wifiPassword.c_str());
+
+    const uint32_t connectDeadline = millis() + APP_WIFI_CONNECT_TIMEOUT_MS;
+    uint32_t nextProgress = millis() + 1000U;
+    while (WiFi.status() != WL_CONNECTED &&
+           (int32_t)(millis() - connectDeadline) < 0) {
+        delay(100);
+        if ((int32_t)(millis() - nextProgress) >= 0) {
+            Serial.print('.');
+            Serial.flush();
+            nextProgress += 1000U;
+        }
+    }
+    Serial.println();
+
+    if (WiFi.status() != WL_CONNECTED) {
+        Serial.printf("Wi-Fi connection timeout after %lu seconds (status=%d)\n",
+                      (unsigned long)(APP_WIFI_CONNECT_TIMEOUT_MS / 1000U),
+                      (int)WiFi.status());
+        Serial.printf("Last Wi-Fi disconnect reason: %u\n",
+                      (unsigned int)lastWifiDisconnectReason);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        return;
+    }
+
+    Serial.printf("Wi-Fi connected, RSSI=%d dBm, IP=%s\n",
+                  WiFi.RSSI(), WiFi.localIP().toString().c_str());
+    const bool lowTxPowerSet = WiFi.setTxPower(WIFI_POWER_MINUS_1dBm);
+    const bool modemSleepSet = WiFi.setSleep(WIFI_PS_MAX_MODEM);
+    Serial.printf("Connected Wi-Fi TX power: -1 dBm (%s)\n",
+                  lowTxPowerSet ? "configured" : "configuration failed");
+    Serial.printf("Connected Wi-Fi power saving: maximum modem sleep (%s)\n",
+                  modemSleepSet ? "configured" : "configuration failed");
+    configTzTime(APP_TIMEZONE, settings.ntpServer.c_str());
+
+    struct tm localTime;
+    bool timeReady = false;
+    for (uint8_t i = 0; i < 20 && !timeReady; ++i) {
+        timeReady = getLocalTime(&localTime, 500);
+    }
+
+    if (timeReady) {
+        char dateTime[32];
+        strftime(dateTime, sizeof(dateTime), "%Y-%m-%d %H:%M:%S %Z", &localTime);
+        time(&data.timestamp);
+        data.time_valid = data.timestamp > 1700000000;
+        if (data.time_valid) retainedEpoch = data.timestamp;
+        Serial.printf("Network date and time: %s\n", dateTime);
+    } else {
+        Serial.println("NTP time synchronization failed");
+    }
+
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    Serial.println("Wi-Fi disabled");
 }
 
 static void enter(State next) {
@@ -175,6 +305,11 @@ static void runStateMachine() {
                 data.temperature = m.temperature_c;
                 data.humidity = m.humidity_percent;
                 data.climate_valid = true;
+                Serial.printf("SHT4x: %.2f C, %.2f %%RH\n",
+                              m.temperature_c, m.humidity_percent);
+            } else {
+                Serial.printf("SHT4x read failed: %s\n",
+                              sht4x_status_string(cs));
             }
             enter(State::READ_BATTERY);
             break;
@@ -202,8 +337,9 @@ static void runStateMachine() {
                 enter(State::SLEEP);
             } else {
                 WiFi.mode(WIFI_STA);
+                (void)configureLowestWifiPower();
                 WiFi.begin(settings.wifiSsid.c_str(), settings.wifiPassword.c_str());
-                deadline = millis() + 15000U;
+                deadline = millis() + APP_WIFI_CONNECT_TIMEOUT_MS;
                 state = State::WAIT_WIFI;
             }
             break;
@@ -218,7 +354,7 @@ static void runStateMachine() {
             break;
 
         case State::SYNC_TIME: {
-            configTime(APP_GMT_OFFSET_SEC, 0, settings.ntpServer.c_str());
+            configTzTime(APP_TIMEZONE, settings.ntpServer.c_str());
             struct tm utc;
             for (uint8_t i = 0; i < 20 && !getLocalTime(&utc, 250); ++i) delay(250);
             if (getLocalTime(&utc, 10)) {
@@ -232,6 +368,11 @@ static void runStateMachine() {
             break;
         }
         case State::INIT_LORA: {
+#if !APP_LORA_ENABLED
+            Serial.println("LoRa disabled; skipping radio initialization and transmission");
+            enter(State::SLEEP);
+            break;
+#else
             loraSpi.begin(WIO_LORA_PIN_SCK, WIO_LORA_PIN_MISO,
                           WIO_LORA_PIN_MOSI, WIO_LORA_PIN_NSS);
             pinMode(WIO_LORA_PIN_RF_SWITCH, OUTPUT);
@@ -245,6 +386,7 @@ static void runStateMachine() {
             Serial.printf("LoRa init: %d\n", rc);
             state = rc == RADIOLIB_ERR_NONE ? State::TRANSMIT : State::SLEEP;
             break;
+#endif
         }
         case State::TRANSMIT: {
             sensor_frame_t f={}; f.magic=SENSOR_FRAME_MAGIC; f.version=SENSOR_FRAME_VERSION; f.type=1; f.sequence=++frameSequence; f.unixTime=data.timestamp;
@@ -287,8 +429,10 @@ static void runStateMachine() {
             break;
         }
         case State::SLEEP:
+#if APP_LORA_ENABLED
             radio.sleep();
             digitalWrite(WIO_LORA_PIN_RF_SWITCH, LOW);
+#endif
             Serial.printf("Deep sleep for %lu seconds\n", (unsigned long)settings.sleepSeconds);
             Serial.flush();
             esp_sleep_enable_timer_wakeup((uint64_t)settings.sleepSeconds * 1000000ULL);
@@ -300,6 +444,17 @@ static void runStateMachine() {
 void setup() {
     Serial.begin(115200);
     delay(300);
+    WiFi.onEvent(onWifiDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
+    /* Keep the USB serial console active and visibly confirm every boot. */
+    for (uint8_t second = 1; second <= 10; ++second) {
+        Serial.printf("ESP32-C3 booting... %u/10 seconds\n", second);
+        Serial.flush();
+        delay(1000);
+    }
+
+    const esp_reset_reason_t resetReason = esp_reset_reason();
+    Serial.printf("Reset reason: %d\n", (int)resetReason);
     Serial.printf("Wake-up cause: %d\n", esp_sleep_get_wakeup_cause());
     configLoad(settings);
     battery_set_divider(settings.batteryR1, settings.batteryR2);
@@ -311,6 +466,9 @@ void setup() {
     data.time_valid = retainedEpoch > 1700000000;
     configPanel(settings, esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED ? 5000 : 300);
     battery_set_divider(settings.batteryR1, settings.batteryR2);
+
+    scanWifiAtBoot();
+    connectWifiAndSyncTimeAtBoot();
 }
 
 void loop() {

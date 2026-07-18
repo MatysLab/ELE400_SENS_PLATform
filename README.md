@@ -14,6 +14,9 @@ Wi-Fi is normally disabled. It is enabled only after the parent LoRa server send
 
 ## Build
 
+Copy `include/local_secrets.example.h` to `include/local_secrets.h` and set
+the deployment Wi-Fi credentials. The local secrets file is ignored by Git.
+
 ```sh
 pio run -e esp32-c3-fh4
 ```

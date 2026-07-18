@@ -12,6 +12,7 @@
 
 #include "driver/i2c.h"
 #include "esp_err.h"
+#include "SensorI2C.h"
 
 #define SHT4X_I2C_PORT       I2C_NUM_0
 #define SHT4X_TIMEOUT_MS     1000U
@@ -122,24 +123,7 @@ sht4x_status_t sht4x_begin_address(int sda_pin, int scl_pin,
         return SHT4X_ERROR_INVALID_ARGUMENT;
     }
 
-    const i2c_config_t config = {
-        .mode = I2C_MODE_MASTER,
-        .sda_io_num = (gpio_num_t)sda_pin,
-        .scl_io_num = (gpio_num_t)scl_pin,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE,
-        .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = frequency_hz,
-        .clk_flags = 0
-    };
-
-    if (i2c_param_config(SHT4X_I2C_PORT, &config) != ESP_OK) {
-        return SHT4X_ERROR_I2C;
-    }
-
-    /* ESP_ERR_INVALID_STATE means another library already installed this bus. */
-    const esp_err_t install_result =
-        i2c_driver_install(SHT4X_I2C_PORT, config.mode, 0, 0, 0);
-    if (install_result != ESP_OK && install_result != ESP_ERR_INVALID_STATE) {
+    if (sensor_i2c_begin(sda_pin, scl_pin, frequency_hz) != ESP_OK) {
         return SHT4X_ERROR_I2C;
     }
 

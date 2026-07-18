@@ -22,12 +22,18 @@ void configSave(const AppSettings &c) {
 void configLoad(AppSettings &c) {
     p.begin("sensor",true);
     c.wifiSsid=p.getString("ssid",APP_WIFI_SSID); c.wifiPassword=p.getString("pass",APP_WIFI_PASSWORD);
-    c.ntpServer=p.getString("ntp",APP_NTP_SERVER); c.sleepSeconds=p.getUInt("sleep",APP_SLEEP_MINUTES*60U);
+    c.ntpServer=p.getString("ntp",APP_NTP_SERVER); c.sleepSeconds=p.getUInt("sleep",APP_SLEEP_SECONDS);
     c.loraFrequency=p.getFloat("freq",APP_LORA_FREQUENCY_MHZ); c.loraBandwidth=p.getFloat("bw",APP_LORA_BANDWIDTH_KHZ);
     c.loraSpreading=p.getInt("sf",APP_LORA_SPREADING); c.loraCodingRate=p.getInt("cr",APP_LORA_CODING_RATE);
     c.loraSyncWord=p.getInt("sync",APP_LORA_SYNC_WORD); c.loraPower=p.getInt("power",APP_LORA_TX_POWER_DBM);
     c.serverWindowMs=p.getUInt("rxwin",30000); c.batteryR1=p.getFloat("r1",BATTERY_R1_OHMS);
     c.batteryR2=p.getFloat("r2",BATTERY_R2_OHMS); c.particleMode=p.getInt("pmode",0); p.end();
+
+    /* Migrate boards that retained the old placeholder values in NVS. */
+    if (c.wifiSsid == "CHANGE_ME" || c.wifiSsid.isEmpty()) {
+        c.wifiSsid = APP_WIFI_SSID;
+        c.wifiPassword = APP_WIFI_PASSWORD;
+    }
 }
 bool configSet(AppSettings &c, const String &keyIn, const String &v) {
     String k=keyIn; k.toLowerCase();
