@@ -20,8 +20,8 @@
 #define APP_TIMEZONE        "EST5EDT,M3.2.0,M11.1.0"
 #define APP_SLEEP_SECONDS   30U
 
-/* Set to 1 after the Wio-SX1262 module is installed on the board. */
-#define APP_LORA_ENABLED    0
+/* Wio-SX1262 module is installed on the board. */
+#define APP_LORA_ENABLED    1
 
 /* Must match the receiver (raw LoRa P2P, not LoRaWAN). */
 #define APP_LORA_FREQUENCY_MHZ  915.0f

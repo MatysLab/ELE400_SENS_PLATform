@@ -82,6 +82,7 @@ static State state = State::INIT_BUS;
 static uint32_t deadline;
 static AppSettings settings;
 static bool syncedThisCycle = false;
+static bool radioInitialized = false;
 RTC_DATA_ATTR static time_t retainedEpoch = 0;
 static SPIClass loraSpi(FSPI);
 static SX1262 radio = new Module(WIO_LORA_PIN_NSS, WIO_LORA_PIN_DIO1,
@@ -384,7 +385,8 @@ static void runStateMachine() {
                                      settings.loraSyncWord,
                                      settings.loraPower, 8, 1.8f);
             Serial.printf("LoRa init: %d\n", rc);
-            state = rc == RADIOLIB_ERR_NONE ? State::TRANSMIT : State::SLEEP;
+            radioInitialized = rc == RADIOLIB_ERR_NONE;
+            state = radioInitialized ? State::TRANSMIT : State::SLEEP;
             break;
 #endif
         }
@@ -413,7 +415,7 @@ static void runStateMachine() {
             String request;
             Serial.printf("Fenetre de requete serveur: %lu ms\n",
                           (unsigned long)settings.serverWindowMs);
-            int16_t rc = radio.receive(request, 0, settings.serverWindowMs * 1000ULL);
+            int16_t rc = radio.receive(request, 0, settings.serverWindowMs);
             request.trim();
             if (rc == RADIOLIB_ERR_NONE) Serial.printf("LoRa RX: %s\n", request.c_str());
             if (rc == RADIOLIB_ERR_NONE && request == "TIME_SYNC")
@@ -430,7 +432,7 @@ static void runStateMachine() {
         }
         case State::SLEEP:
 #if APP_LORA_ENABLED
-            radio.sleep();
+            if (radioInitialized) radio.sleep();
             digitalWrite(WIO_LORA_PIN_RF_SWITCH, LOW);
 #endif
             Serial.printf("Deep sleep for %lu seconds\n", (unsigned long)settings.sleepSeconds);
