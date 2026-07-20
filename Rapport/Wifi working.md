@@ -225,3 +225,27 @@ Deep sleep for 300 seconds
 2026-07-17 20:27:34 --> Battery: 11.90 V, 100%
 2026-07-17 20:27:34 --> LoRa disabled; skipping radio initialization and transmission
 2026-07-17 20:27:34 --> Deep sleep for 30 seconds
+### Lora worked out SPI comm
+
+026-07-17 22:15:43 --> Found 6 Wi-Fi networks:
+2026-07-17 22:15:43 -->  1.                                  RSSI= -44 dBm  channel=11  security=WPA2
+2026-07-17 22:15:43 -->  2.                                  RSSI= -44 dBm  channel=11  security=WPA2-Enterprise
+2026-07-17 22:15:43 -->  3.                                  RSSI= -44 dBm  channel=11  security=WPA2
+2026-07-17 22:15:43 -->  4.                                  RSSI= -45 dBm  channel=11  security=WPA2
+2026-07-17 22:15:43 -->  5. VIDEOTRON6066_24GHz              RSSI= -45 dBm  channel=11  security=WPA2  <-- configured
+2026-07-17 22:15:43 -->  6. VIDEOTRON6066_24GHz_2GEXT        RSSI= -76 dBm  channel=11  security=WPA2
+2026-07-17 22:15:43 --> Connecting to Wi-Fi: VIDEOTRON6066_24GHz
+2026-07-17 22:15:43 --> Wi-Fi connection TX power: 8.5 dBm (configured)
+2026-07-17 22:15:43 --> 
+2026-07-17 22:15:43 --> Wi-Fi connected, RSSI=-44 dBm, IP=10.0.0.74
+2026-07-17 22:15:43 --> Connected Wi-Fi TX power: -1 dBm (configuration failed)
+2026-07-17 22:15:43 --> Connected Wi-Fi power saving: maximum modem sleep (configured)
+2026-07-17 22:15:47 --> Network date and time: 2026-07-17 22:15:47 EDT
+2026-07-17 22:15:47 --> Wi-Fi disabled
+2026-07-17 22:15:47 --> I2C/SHT4x init: OK
+2026-07-17 22:15:47 --> Particle sensor: NONE
+2026-07-17 22:15:47 --> SHT4x: 28.48 C, 31.10 %RH
+2026-07-17 22:15:47 --> Battery: 11.90 V, 100%
+2026-07-17 22:15:47 --> LoRa init: 0
+2026-07-17 22:15:48 --> LoRa TX binary (0), 56 bytes, CRC=0x26D7
+2026-07-17 22:15:48 --> Fenetre de requete serveur: 30000 ms

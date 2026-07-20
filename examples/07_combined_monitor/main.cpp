@@ -10,8 +10,15 @@ void setup()
     delay(500);
 
     Serial.printf("Battery: %s\n", battery_status_string(battery_begin()));
-    Serial.printf("IPS: %s\n", ips_status_string(
-        ips_begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQUENCY_HZ)));
+    const ips_status_t ips =
+        ips_begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQUENCY_HZ);
+    Serial.printf("IPS: %s\n", ips_status_string(ips));
+    if (ips == IPS_OK) {
+        ips_wake();
+        delay(IPS_WARMUP_MS);
+        ips_start_measurement();
+        delay(IPS_SAMPLE_TIME_MS);
+    }
 }
 
 void loop()
@@ -32,16 +39,13 @@ void loop()
     }
 
     if (ips_status == IPS_OK) {
-        Serial.printf("PM1.0: %u | PM2.5: %u | PM10: %u ug/m3\n",
-                      particles.pm1_0_atmospheric,
-                      particles.pm2_5_atmospheric,
-                      particles.pm10_atmospheric);
-        Serial.printf("Particles >=0.3 um: %u per 0.1 L\n",
-                      particles.particles_0_3um);
+        Serial.printf("PM1.0: %.2f | PM2.5: %.2f | PM10: %.2f ug/m3\n",
+                      particles.pm1_0, particles.pm2_5, particles.pm10);
+        Serial.printf("Particles 0.3 um: %lu #/L\n",
+                      (unsigned long)particles.particles_0_3um);
     } else {
         Serial.printf("IPS: %s\n", ips_status_string(ips_status));
     }
 
     delay(5000);
 }
-

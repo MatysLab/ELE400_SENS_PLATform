@@ -23,7 +23,7 @@
 #include "SensorProtocol.h"
 
 enum class State {
-    INIT_BUS, DETECT_PM, START_PM, WAIT_PM, READ_PM, READ_CLIMATE,
+    INIT_BUS, DETECT_PM, START_PM, WAIT_IPS_WAKE, WAIT_PM, READ_PM, READ_CLIMATE,
     READ_BATTERY, INIT_LORA, TRANSMIT, WAIT_SERVER,
     CONNECT_WIFI, WAIT_WIFI, SYNC_TIME, SLEEP
 };
@@ -41,7 +41,8 @@ struct CycleData {
     bool battery_valid = false;
     float battery_voltage = NAN;
     uint8_t battery_percent = 0;
-    float count03 = -1, count05 = -1, count10 = -1, count25 = -1, count50 = -1, count100 = -1;
+    float count01 = -1, count03 = -1, count05 = -1, count10 = -1;
+    float count25 = -1, count50 = -1, count100 = -1;
     uint8_t battery_error = BATTERY_ERROR_NOT_INITIALIZED;
     uint8_t particle_error = 0;
     uint8_t climate_error = SHT4X_ERROR_NOT_INITIALIZED;
@@ -238,14 +239,31 @@ static void runStateMachine() {
             enter(State::DETECT_PM);
             break;
         }
-        case State::DETECT_PM:
-            if (settings.particleMode != 2 && sps30_is_connected()) data.sensor = PmSensor::SPS30;
-            else if (settings.particleMode != 1 && ips_begin(PIN_I2C_SDA, PIN_I2C_SCL,
-                               I2C_FREQUENCY_HZ) == IPS_OK) data.sensor = PmSensor::IPS_EXISTING;
+        case State::DETECT_PM: {
+            if (settings.particleMode != 2 && sps30_is_connected()) {
+                data.sensor = PmSensor::SPS30;
+            } else if (settings.particleMode != 1) {
+                ips_status_t s = ips_begin(PIN_I2C_SDA, PIN_I2C_SCL,
+                                           I2C_FREQUENCY_HZ);
+                if (s != IPS_OK) {
+                    /* A sleeping IPS may ignore an address-only probe. */
+                    for (uint8_t attempt = 1U; attempt <= 5U; ++attempt) {
+                        s = ips_wake();
+                        if (s == IPS_OK) {
+                            Serial.printf("IPS-7100 answered wake during detection "
+                                          "(attempt %u)\n", attempt);
+                            break;
+                        }
+                        delay(100);
+                    }
+                }
+                if (s == IPS_OK) data.sensor = PmSensor::IPS_EXISTING;
+            }
             if (data.sensor == PmSensor::NONE) data.particle_error = IPS_ERROR_I2C;
             Serial.printf("Particle sensor: %s\n", sensorName());
             enter(State::START_PM);
             break;
+        }
 
         case State::START_PM:
             if (data.sensor == PmSensor::SPS30) {
@@ -255,46 +273,113 @@ static void runStateMachine() {
                 Serial.printf("SPS30 start: %s\n", sps30_status_string(s));
                 deadline = millis() + 30000U;
                 state = s == SPS30_OK ? State::WAIT_PM : State::READ_CLIMATE;
+            } else if (data.sensor == PmSensor::IPS_EXISTING) {
+                const ips_status_t s = ips_wake();
+                data.particle_error = s;
+                Serial.printf("IPS-7100 wake: %s\n", ips_status_string(s));
+                deadline = millis() + IPS_WARMUP_MS;
+                state = s == IPS_OK ? State::WAIT_IPS_WAKE : State::READ_CLIMATE;
             } else {
-                enter(State::READ_PM);
+                enter(State::READ_CLIMATE);
             }
             break;
 
-        case State::WAIT_PM: {
-            bool ready = false;
-            sps30_status_t s = sps30_data_ready(&ready);
-            if (s == SPS30_OK && ready) enter(State::READ_PM);
-            else if ((int32_t)(millis() - deadline) >= 0) {
-                Serial.println("SPS30 measurement timeout");
-                enter(State::READ_CLIMATE);
+        case State::WAIT_IPS_WAKE:
+            if ((int32_t)(millis() - deadline) >= 0) {
+                const ips_status_t s = ips_start_measurement();
+                data.particle_error = s;
+                Serial.printf("IPS-7100 start sample: %s\n",
+                              ips_status_string(s));
+                deadline = millis() + IPS_SAMPLE_TIME_MS;
+                if (s == IPS_OK) state = State::WAIT_PM;
+                else {
+                    delay(100);
+                    (void)ips_sleep();
+                    state = State::READ_CLIMATE;
+                }
             } else delay(100);
+            break;
+
+        case State::WAIT_PM: {
+            if (data.sensor == PmSensor::SPS30) {
+                bool ready = false;
+                const sps30_status_t s = sps30_data_ready(&ready);
+                if (s == SPS30_OK && ready) enter(State::READ_PM);
+                else if ((int32_t)(millis() - deadline) >= 0) {
+                    Serial.println("SPS30 measurement timeout");
+                    enter(State::READ_CLIMATE);
+                } else delay(100);
+            } else if (data.sensor == PmSensor::IPS_EXISTING) {
+                if ((int32_t)(millis() - deadline) >= 0) enter(State::READ_PM);
+                else delay(100);
+            } else {
+                enter(State::READ_CLIMATE);
+            }
             break;
         }
         case State::READ_PM:
             if (data.sensor == PmSensor::SPS30) {
                 sps30_measurement_t m;
-                if (sps30_read(&m) == SPS30_OK) {
+                const sps30_status_t s = sps30_read(&m);
+                data.particle_error = s;
+                if (s == SPS30_OK) {
                     data.pm1 = m.pm1_0; data.pm25 = m.pm2_5; data.pm10 = m.pm10;
                     data.pm_valid = true;
                     data.count05=m.particles_0_5um; data.count10=m.particles_1_0um;
                     data.count25=m.particles_2_5um; data.count50=m.particles_4_0um;
                     data.count100=m.particles_10um; data.particle_error=SPS30_OK;
+                } else {
+                    Serial.printf("SPS30 read failed: %s\n", sps30_status_string(s));
                 }
                 (void)sps30_stop_measurement();
                 delay(100);
                 (void)sps30_sleep();
             } else if (data.sensor == PmSensor::IPS_EXISTING) {
                 ips_measurement_t m;
-                if (ips_read(&m) == IPS_OK) {
-                    data.pm1 = m.pm1_0_atmospheric;
-                    data.pm25 = m.pm2_5_atmospheric;
-                    data.pm10 = m.pm10_atmospheric;
+                const ips_status_t s = ips_read(&m);
+                data.particle_error = s;
+                if (s == IPS_OK) {
+                    data.pm1 = m.pm1_0;
+                    data.pm25 = m.pm2_5;
+                    data.pm10 = m.pm10;
                     data.pm_valid = true;
-                    data.count03=m.particles_0_3um; data.count05=m.particles_0_5um;
+                    data.count01=m.particles_0_1um; data.count03=m.particles_0_3um;
+                    data.count05=m.particles_0_5um;
                     data.count10=m.particles_1_0um; data.count25=m.particles_2_5um;
                     data.count50=m.particles_5_0um; data.count100=m.particles_10um;
-                    data.particle_error=IPS_OK;
+                    Serial.printf("IPS-7100 PM ug/m3 [0.1,0.3,0.5,1.0,2.5,5.0,10]: "
+                                  "%.2f, %.2f, %.2f, %.2f, %.2f, %.2f, %.2f\n",
+                                  m.pm0_1, m.pm0_3, m.pm0_5, m.pm1_0,
+                                  m.pm2_5, m.pm5_0, m.pm10);
+                    Serial.printf("IPS-7100 PC #/L [0.1,0.3,0.5,1.0,2.5,5.0,10]: "
+                                  "%lu, %lu, %lu, %lu, %lu, %lu, %lu\n",
+                                  (unsigned long)m.particles_0_1um,
+                                  (unsigned long)m.particles_0_3um,
+                                  (unsigned long)m.particles_0_5um,
+                                  (unsigned long)m.particles_1_0um,
+                                  (unsigned long)m.particles_2_5um,
+                                  (unsigned long)m.particles_5_0um,
+                                  (unsigned long)m.particles_10um);
+                    if (m.protocol_version == 1U) {
+                        Serial.printf("IPS-7100 protocol V1.0.2, XOR: PC=0x%02X, PM=0x%02X\n",
+                                      m.particle_checksum, m.pm_checksum);
+                    } else {
+                        Serial.printf("IPS-7100 newer protocol, CRC16: PC=0x%04X, "
+                                      "PM=0x%04X, event=%u\n",
+                                      m.particle_checksum, m.pm_checksum,
+                                      m.event_info);
+                    }
+                } else {
+                    Serial.printf("IPS-7100 read failed: %s\n", ips_status_string(s));
                 }
+                delay(100);
+                const ips_status_t stop_status = ips_stop_measurement();
+                Serial.printf("IPS-7100 stop sample: %s\n",
+                              ips_status_string(stop_status));
+                delay(100);
+                const ips_status_t sleep_status = ips_sleep();
+                Serial.printf("IPS-7100 sleep: %s\n",
+                              ips_status_string(sleep_status));
             }
             enter(State::READ_CLIMATE);
             break;
@@ -393,7 +478,7 @@ static void runStateMachine() {
         case State::TRANSMIT: {
             sensor_frame_t f={}; f.magic=SENSOR_FRAME_MAGIC; f.version=SENSOR_FRAME_VERSION; f.type=1; f.sequence=++frameSequence; f.unixTime=data.timestamp;
             f.pm1=sensor_scaled(data.pm1,100);f.pm25=sensor_scaled(data.pm25,100);f.pm10=sensor_scaled(data.pm10,100);
-            f.count01=-1;f.count03=sensor_scaled(data.count03,1);f.count05=sensor_scaled(data.count05,1);f.count10=sensor_scaled(data.count10,1);f.count25=sensor_scaled(data.count25,1);f.count50=sensor_scaled(data.count50,1);f.count100=sensor_scaled(data.count100,1);
+            f.count01=sensor_scaled(data.count01,1);f.count03=sensor_scaled(data.count03,1);f.count05=sensor_scaled(data.count05,1);f.count10=sensor_scaled(data.count10,1);f.count25=sensor_scaled(data.count25,1);f.count50=sensor_scaled(data.count50,1);f.count100=sensor_scaled(data.count100,1);
             f.temperature=sensor_scaled(data.temperature,100);f.humidity=sensor_scaled(data.humidity,100);f.vbatMv=data.battery_valid?(uint16_t)(data.battery_voltage*1000):0;f.batteryPercent=data.battery_percent;
             const uint8_t sensor=data.sensor==PmSensor::SPS30?1:data.sensor==PmSensor::IPS_EXISTING?2:0;
             const uint8_t power=2; /* Unknown until a hardware detect signal exists. */
@@ -471,6 +556,8 @@ void setup() {
 
     scanWifiAtBoot();
     connectWifiAndSyncTimeAtBoot();
+    Serial.println("Waiting 2 seconds for particle-sensor power to settle...");
+    delay(2000);
 }
 
 void loop() {

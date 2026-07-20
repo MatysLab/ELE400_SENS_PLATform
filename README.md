@@ -66,7 +66,8 @@ CFG key=value
 
 ## Hardware notes
 
-- The current `IPS` driver implements the existing PMSA003I-compatible 32-byte I2C frame at address `0x12`. Confirm the final IPS7100 protocol before deployment.
+- The IPS-7100 driver uses address `0x4B`, wakes/sleeps the sensor with `0x23`, detects either the V1.0.2 XOR format or the newer CRC-16 format, normalizes units with `0x24`, reads all seven particle-count bins with `0x11`, and reads all seven PM bins with `0x12`.
+- For I2C mode, power the IPS-7100 from 5 V and connect its SEL pin to GND. The sensor needs approximately five seconds of sampling warm-up before a reading.
 - The SPS30 uses I2C address `0x69`; after acquisition the firmware stops measurement and sends the sensor sleep command.
 - External-power detection remains unknown until the hardware provides a dedicated detection signal.
 - Battery-divider values `R1` and `R2` are runtime-configurable.

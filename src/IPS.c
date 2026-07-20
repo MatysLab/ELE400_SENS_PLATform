@@ -1,37 +1,113 @@
 /**
  * @file IPS.c
- * @brief I2C particle-sensor frame acquisition and validation.
+ * @brief Piera IPS-7100 request/response I2C driver.
  * @author Matys Labbee
  * @date 2026-07-10
  */
 #include "IPS.h"
 
+#include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "driver/i2c.h"
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "IPSProtocol.h"
 #include "SensorI2C.h"
 
-/* ESP32 I2C controller and PMSA003I frame constants. */
-#define IPS_I2C_PORT        I2C_NUM_0
-#define IPS_READ_REGISTER   0x00U
-#define IPS_TIMEOUT_MS      1000U
-#define IPS_HEADER_1        0x42U
-#define IPS_HEADER_2        0x4DU
-#define IPS_PAYLOAD_LENGTH  28U
+#define IPS_I2C_PORT          I2C_NUM_0
+#define IPS_TIMEOUT_MS        1000U
+#define IPS_COMMAND_START     0x10U
+#define IPS_COMMAND_READ_PC   0x11U
+#define IPS_COMMAND_READ_PM   0x12U
+#define IPS_COMMAND_POWER     0x23U
 
-/* Current sensor configuration, shared by all calls to this C library. */
+typedef enum {
+    IPS_PROTOCOL_UNKNOWN = 0,
+    IPS_PROTOCOL_V1_XOR = 1,
+    IPS_PROTOCOL_V2_CRC = 2
+} ips_protocol_t;
+
 static uint8_t s_address = IPS_DEFAULT_ADDRESS;
 static bool s_initialized = false;
+static ips_protocol_t s_protocol = IPS_PROTOCOL_UNKNOWN;
 
-/* Convert a two-byte, big-endian sensor value to a native uint16_t. */
-static uint16_t read_u16_be(const uint8_t *data)
+static ips_status_t write_parameter(uint8_t command, uint8_t parameter)
 {
-    return (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
+    const uint8_t request[] = {command, parameter};
+    const esp_err_t result = i2c_master_write_to_device(
+        IPS_I2C_PORT, s_address, request, sizeof(request),
+        pdMS_TO_TICKS(IPS_TIMEOUT_MS));
+    return result == ESP_OK ? IPS_OK : IPS_ERROR_I2C;
 }
 
-/* Initialize the sensor using its standard 7-bit I2C address (0x12). */
+static ips_status_t read_polling_response(uint8_t command, uint8_t *response,
+                                          size_t response_size)
+{
+    /*
+     * The IPS is a polling device. Its firmware latches the command on STOP
+     * and needs time to prepare the response before the separate read.
+     */
+    esp_err_t result = i2c_master_write_to_device(
+        IPS_I2C_PORT, s_address, &command, 1U,
+        pdMS_TO_TICKS(IPS_TIMEOUT_MS));
+    if (result != ESP_OK) {
+        return IPS_ERROR_I2C;
+    }
+    vTaskDelay(pdMS_TO_TICKS(IPS_READ_SPACING_MS));
+    result = i2c_master_read_from_device(
+        IPS_I2C_PORT, s_address, response, response_size,
+        pdMS_TO_TICKS(IPS_TIMEOUT_MS));
+    return result == ESP_OK ? IPS_OK : IPS_ERROR_I2C;
+}
+
+static ips_status_t read_v1_measurement(uint8_t command, uint8_t *response,
+                                        size_t response_size)
+{
+    ips_status_t status = read_polling_response(command, response, response_size);
+    if (status != IPS_OK) {
+        return status;
+    }
+    const uint8_t calculated = ips_protocol_xor(response, response_size - 1U);
+    return calculated == response[response_size - 1U]
+        ? IPS_OK : IPS_ERROR_CHECKSUM;
+}
+
+static ips_status_t read_v2_crc(uint8_t command, uint8_t *response,
+                                size_t response_size)
+{
+    ips_status_t status = read_polling_response(command, response, response_size);
+    if (status != IPS_OK) {
+        return status;
+    }
+    const uint16_t calculated = ips_protocol_crc16(response, response_size - 2U);
+    const uint16_t received = ips_protocol_u16_be(&response[response_size - 2U]);
+    return calculated == received ? IPS_OK : IPS_ERROR_CHECKSUM;
+}
+
+static void print_checksum_diagnostic(const char *label,
+                                      const uint8_t *response,
+                                      size_t response_size)
+{
+    printf("IPS-7100 %s checksum diagnostic (%u bytes):",
+           label, (unsigned int)response_size);
+    for (size_t i = 0; i < response_size; ++i) {
+        printf(" %02X", response[i]);
+    }
+    printf(" | XOR calc=%02X recv=%02X",
+           ips_protocol_xor(response, response_size - 1U),
+           response[response_size - 1U]);
+    if (response_size >= 30U) {
+        printf(" | CRC calc=%04X recv=%04X",
+               ips_protocol_crc16(response, response_size - 2U),
+               ips_protocol_u16_be(&response[response_size - 2U]));
+    }
+    printf("\n");
+}
+
 ips_status_t ips_begin(int sda_pin, int scl_pin, uint32_t frequency_hz)
 {
     return ips_begin_address(sda_pin, scl_pin, frequency_hz,
@@ -41,20 +117,16 @@ ips_status_t ips_begin(int sda_pin, int scl_pin, uint32_t frequency_hz)
 ips_status_t ips_begin_address(int sda_pin, int scl_pin,
                                uint32_t frequency_hz, uint8_t address)
 {
-    /* Reject invalid GPIOs, clock values, and non-7-bit I2C addresses. */
     if (sda_pin < 0 || scl_pin < 0 || frequency_hz == 0U || address > 0x7FU) {
         return IPS_ERROR_INVALID_ARGUMENT;
     }
-
-    /* Join the bus already initialized by SHT4x, or install it if needed. */
     if (sensor_i2c_begin(sda_pin, scl_pin, frequency_hz) != ESP_OK) {
         return IPS_ERROR_I2C;
     }
 
     s_address = address;
     s_initialized = true;
-
-    /* Confirm that a device acknowledges the configured address. */
+    s_protocol = IPS_PROTOCOL_UNKNOWN;
     return ips_is_connected() ? IPS_OK : IPS_ERROR_I2C;
 }
 
@@ -64,14 +136,12 @@ bool ips_is_connected(void)
         return false;
     }
 
-    /* Build a minimal address-only transaction used as an I2C probe. */
     i2c_cmd_handle_t command = i2c_cmd_link_create();
     if (command == NULL) {
         return false;
     }
-
     i2c_master_start(command);
-    i2c_master_write_byte(command, (uint8_t)(s_address << 1), true);
+    i2c_master_write_byte(command, (uint8_t)(s_address << 1U), true);
     i2c_master_stop(command);
     const esp_err_t result = i2c_master_cmd_begin(
         IPS_I2C_PORT, command, pdMS_TO_TICKS(IPS_TIMEOUT_MS));
@@ -79,89 +149,142 @@ bool ips_is_connected(void)
     return result == ESP_OK;
 }
 
+uint8_t ips_protocol_version(void)
+{
+    return (uint8_t)s_protocol;
+}
+
+ips_status_t ips_wake(void)
+{
+    if (!s_initialized) {
+        return IPS_ERROR_NOT_INITIALIZED;
+    }
+    return write_parameter(IPS_COMMAND_POWER, 0U);
+}
+
+ips_status_t ips_start_measurement(void)
+{
+    if (!s_initialized) {
+        return IPS_ERROR_NOT_INITIALIZED;
+    }
+    /* Parameter 3 requests the datasheet-defined 1,000 ms sample. */
+    return write_parameter(IPS_COMMAND_START, 3U);
+}
+
+ips_status_t ips_stop_measurement(void)
+{
+    if (!s_initialized) {
+        return IPS_ERROR_NOT_INITIALIZED;
+    }
+    return write_parameter(IPS_COMMAND_START, 0U);
+}
+
+ips_status_t ips_sleep(void)
+{
+    if (!s_initialized) {
+        return IPS_ERROR_NOT_INITIALIZED;
+    }
+    return write_parameter(IPS_COMMAND_POWER, 1U);
+}
+
 ips_status_t ips_read(ips_measurement_t *measurement)
 {
-    /* A valid output structure must be supplied by the caller. */
     if (measurement == NULL) {
         return IPS_ERROR_INVALID_ARGUMENT;
     }
-
-    /* Never leave old measurement values in the output after an error. */
     memset(measurement, 0, sizeof(*measurement));
     if (!s_initialized) {
         return IPS_ERROR_NOT_INITIALIZED;
     }
 
-    /*
-     * Tell the sensor to read register 0x00, then receive its complete
-     * 32-byte measurement frame in the same I2C transaction.
-     */
-    const uint8_t reg = IPS_READ_REGISTER;
-    uint8_t frame[IPS_FRAME_SIZE] = {0};
-    const esp_err_t result = i2c_master_write_read_device(
-        IPS_I2C_PORT, s_address, &reg, 1, frame, sizeof(frame),
-        pdMS_TO_TICKS(IPS_TIMEOUT_MS));
-    if (result != ESP_OK) {
-        return IPS_ERROR_I2C;
-    }
-    /* Every valid Plantower frame begins with the bytes 0x42 and 0x4D. */
-    if (frame[0] != IPS_HEADER_1 || frame[1] != IPS_HEADER_2) {
-        return IPS_ERROR_BAD_HEADER;
-    }
-
-    /* Bytes 2-3 give the number of remaining bytes in the frame. */
-    if (read_u16_be(&frame[2]) != IPS_PAYLOAD_LENGTH) {
-        return IPS_ERROR_BAD_LENGTH;
-    }
-
-    /*
-     * The checksum is the 16-bit sum of bytes 0 through 29. The sensor's
-     * expected checksum is stored big-endian in the final two bytes.
-     */
-    uint16_t calculated_checksum = 0;
-    for (uint8_t i = 0; i < IPS_FRAME_SIZE - 2U; ++i) {
-        calculated_checksum = (uint16_t)(calculated_checksum + frame[i]);
-    }
-    const uint16_t received_checksum = read_u16_be(&frame[30]);
-    if (calculated_checksum != received_checksum) {
-        return IPS_ERROR_CHECKSUM;
+    uint8_t pc_response[IPS_V2_PC_RESPONSE_SIZE] = {0};
+    size_t pc_size = IPS_V2_PC_RESPONSE_SIZE;
+    ips_status_t status = read_v2_crc(IPS_COMMAND_READ_PC, pc_response,
+                                      pc_size);
+    if (status == IPS_OK) {
+        s_protocol = IPS_PROTOCOL_V2_CRC;
+    } else {
+        if (status == IPS_ERROR_CHECKSUM) {
+            print_checksum_diagnostic("PC CRC", pc_response, pc_size);
+        }
+        vTaskDelay(pdMS_TO_TICKS(IPS_READ_SPACING_MS));
+        memset(pc_response, 0, sizeof(pc_response));
+        pc_size = IPS_V1_PC_RESPONSE_SIZE;
+        status = read_v1_measurement(IPS_COMMAND_READ_PC, pc_response,
+                                     pc_size);
+        if (status == IPS_OK) {
+            s_protocol = IPS_PROTOCOL_V1_XOR;
+        } else {
+            print_checksum_diagnostic("PC", pc_response, pc_size);
+            s_protocol = IPS_PROTOCOL_UNKNOWN;
+            return status;
+        }
     }
 
-    /* Bytes 4-15: mass concentrations measured in micrograms per m3. */
-    measurement->pm1_0_standard      = read_u16_be(&frame[4]);
-    measurement->pm2_5_standard      = read_u16_be(&frame[6]);
-    measurement->pm10_standard       = read_u16_be(&frame[8]);
-    measurement->pm1_0_atmospheric   = read_u16_be(&frame[10]);
-    measurement->pm2_5_atmospheric   = read_u16_be(&frame[12]);
-    measurement->pm10_atmospheric    = read_u16_be(&frame[14]);
-    /* Bytes 16-27: cumulative particle counts per 0.1 litre of air. */
-    measurement->particles_0_3um     = read_u16_be(&frame[16]);
-    measurement->particles_0_5um     = read_u16_be(&frame[18]);
-    measurement->particles_1_0um     = read_u16_be(&frame[20]);
-    measurement->particles_2_5um     = read_u16_be(&frame[22]);
-    measurement->particles_5_0um     = read_u16_be(&frame[24]);
-    measurement->particles_10um      = read_u16_be(&frame[26]);
-    /* Bytes 28-29 contain the sensor firmware version and error code. */
-    measurement->firmware_version    = frame[28];
-    measurement->sensor_error        = frame[29];
-    measurement->checksum            = received_checksum;
+    measurement->protocol_version = (uint8_t)s_protocol;
+    /* Both supplied datasheet and factory configuration define unit 0. */
+    measurement->data_unit = 0U;
+    if (status != IPS_OK) {
+        return status;
+    }
 
-    /* Measurement data remains available even if the sensor reports a fault. */
-    return measurement->sensor_error == 0U ? IPS_OK : IPS_ERROR_SENSOR;
+    /* Conservative spacing between successive polling commands. */
+    vTaskDelay(pdMS_TO_TICKS(IPS_READ_SPACING_MS));
+
+    uint8_t pm_response[IPS_V2_PM_RESPONSE_SIZE] = {0};
+    const size_t pm_size = s_protocol == IPS_PROTOCOL_V1_XOR
+        ? IPS_V1_PM_RESPONSE_SIZE : IPS_V2_PM_RESPONSE_SIZE;
+    status = s_protocol == IPS_PROTOCOL_V1_XOR
+        ? read_v1_measurement(IPS_COMMAND_READ_PM, pm_response, pm_size)
+        : read_v2_crc(IPS_COMMAND_READ_PM, pm_response, pm_size);
+    if (status != IPS_OK) {
+        print_checksum_diagnostic("PM", pm_response, pm_size);
+        return status;
+    }
+
+    uint32_t *counts[] = {
+        &measurement->particles_0_1um, &measurement->particles_0_3um,
+        &measurement->particles_0_5um, &measurement->particles_1_0um,
+        &measurement->particles_2_5um, &measurement->particles_5_0um,
+        &measurement->particles_10um
+    };
+    float *pm_values[] = {
+        &measurement->pm0_1, &measurement->pm0_3, &measurement->pm0_5,
+        &measurement->pm1_0, &measurement->pm2_5, &measurement->pm5_0,
+        &measurement->pm10
+    };
+
+    for (size_t i = 0; i < IPS_BIN_COUNT; ++i) {
+        *counts[i] = ips_protocol_u32_be(&pc_response[i * 4U]);
+        *pm_values[i] = ips_protocol_float_le(&pm_response[i * 4U]);
+        if (!isfinite(*pm_values[i]) || *pm_values[i] < 0.0f) {
+            memset(measurement, 0, sizeof(*measurement));
+            return IPS_ERROR_BAD_RESPONSE;
+        }
+    }
+
+    if (s_protocol == IPS_PROTOCOL_V1_XOR) {
+        measurement->particle_checksum = pc_response[28];
+        measurement->pm_checksum = pm_response[28];
+    } else {
+        measurement->event_info = ips_protocol_u16_be(&pm_response[28]);
+        measurement->particle_checksum = ips_protocol_u16_be(&pc_response[28]);
+        measurement->pm_checksum = ips_protocol_u16_be(&pm_response[30]);
+    }
+    return IPS_OK;
 }
 
 const char *ips_status_string(ips_status_t status)
 {
-    /* Convert status values to messages suitable for Serial.println(). */
     switch (status) {
         case IPS_OK:                     return "OK";
         case IPS_ERROR_INVALID_ARGUMENT: return "invalid argument";
         case IPS_ERROR_NOT_INITIALIZED:  return "not initialized";
         case IPS_ERROR_I2C:              return "I2C communication error";
-        case IPS_ERROR_BAD_HEADER:       return "invalid frame header";
-        case IPS_ERROR_BAD_LENGTH:       return "invalid frame length";
+        case IPS_ERROR_BAD_RESPONSE:     return "invalid measurement data";
+        case IPS_ERROR_BAD_LENGTH:       return "invalid response length";
         case IPS_ERROR_CHECKSUM:         return "checksum mismatch";
-        case IPS_ERROR_SENSOR:           return "sensor reported an error";
+        case IPS_ERROR_UNSUPPORTED_UNIT: return "unsupported IPS data unit (expected #/L and ug/m3)";
         default:                         return "unknown error";
     }
 }

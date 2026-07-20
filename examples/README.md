@@ -18,7 +18,7 @@ Examples:
 3. `03_ips_connection`: initialize I2C and verify the sensor address.
 4. `04_ips_pm_mass`: PM1.0, PM2.5, and PM10 mass concentrations.
 5. `05_ips_particle_counts`: all available particle-count channels.
-6. `06_ips_complete`: every value plus firmware, error, and checksum.
+6. `06_ips_complete`: all seven PC/PM bins and detected-protocol checksums.
 7. `07_combined_monitor`: battery and IPS measurements together.
 8. `08_i2c_scanner`: scan the configured I2C bus for device addresses.
 9. `09_sht4x_connection`: initialize the SHT4x and read its serial number.
@@ -26,8 +26,7 @@ Examples:
 11. `11_sht4x_precision_modes`: compare all three repeatability modes.
 12. `12_sht4x_heater`: safely test a short, low-power heater pulse.
 
-The IPS/PMSA003I protocol provides cumulative counts for particles greater
-than 0.3, 0.5, 1.0, 2.5, 5.0, and 10 micrometres. It does not provide a
-separate 0.1 micrometre channel.
+The IPS-7100 protocol provides seven particle-count and mass-concentration
+bins: 0.1, 0.3, 0.5, 1.0, 2.5, 5.0, and 10 micrometres.
 
 The SHT4x on the schematic normally appears at I2C address `0x44`.
