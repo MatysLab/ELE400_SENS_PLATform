@@ -129,20 +129,28 @@ static void runPairingMode() {
     settings.deviceName="device-bind"; configSave(settings);
     loraSpi.begin(WIO_LORA_PIN_SCK,WIO_LORA_PIN_MISO,WIO_LORA_PIN_MOSI,WIO_LORA_PIN_NSS);
     pinMode(WIO_LORA_PIN_RF_SWITCH,OUTPUT); digitalWrite(WIO_LORA_PIN_RF_SWITCH,HIGH);
-    const int16_t beginResult=radio.begin(settings.loraFrequency,settings.loraBandwidth,
-        settings.loraSpreading,settings.loraCodingRate,settings.loraSyncWord,
-        settings.loraPower,8,1.8f);
-    Serial.printf("Pairing mode, radio=%d, id=%s\n",beginResult,hardwareId().c_str());
+    // Pairing always uses the gateway's well-known channel. Saved runtime
+    // settings may differ and must not make a device undiscoverable.
+    const int16_t beginResult=radio.begin(APP_LORA_FREQUENCY_MHZ,APP_LORA_BANDWIDTH_KHZ,
+        APP_LORA_SPREADING,APP_LORA_CODING_RATE,APP_LORA_SYNC_WORD,
+        APP_LORA_TX_POWER_DBM,8,1.8f);
+    Serial.printf("Pairing mode, radio=%d, id=%s, %.1fMHz BW%.1f SF%d CR%d sync=0x%02X\n",
+        beginResult,hardwareId().c_str(),APP_LORA_FREQUENCY_MHZ,APP_LORA_BANDWIDTH_KHZ,
+        APP_LORA_SPREADING,APP_LORA_CODING_RATE,APP_LORA_SYNC_WORD);
     if (beginResult!=RADIOLIB_ERR_NONE) return;
     while (true) {
         String ready="PAIR_READY|"+hardwareId()+"|device-bind";
-        radio.transmit(ready);
+        digitalWrite(WIO_LORA_PIN_RF_SWITCH,LOW);
+        const int16_t txResult=radio.transmit(ready);
+        Serial.printf("PAIR_READY TX=%d\n",txResult);
+        digitalWrite(WIO_LORA_PIN_RF_SWITCH,HIGH);
         String reply; const int16_t rc=radio.receive(reply,0,1500); reply.trim();
         const String prefix="PAIR_SET|"+hardwareId()+"|";
         if (rc==RADIOLIB_ERR_NONE && reply.startsWith(prefix)) {
             const String name=percentDecode(reply.substring(prefix.length()));
             if (name.length()>0 && name.length()<29) {
                 settings.deviceName=name; configSave(settings);
+                digitalWrite(WIO_LORA_PIN_RF_SWITCH,LOW);
                 radio.transmit("PAIR_OK|"+hardwareId()+"|"+settings.deviceName);
                 Serial.printf("Paired as %s\n",settings.deviceName.c_str());
                 delay(250); ESP.restart();
@@ -554,6 +562,7 @@ static void runStateMachine() {
             f.hardwareId=ESP.getEfuseMac();
             strncpy(f.deviceName,settings.deviceName.c_str(),sizeof(f.deviceName)-1);
             f.crc=sensor_crc16((uint8_t*)&f,sizeof(f)-2);
+            digitalWrite(WIO_LORA_PIN_RF_SWITCH, LOW);
             int16_t rc=radio.transmit((uint8_t*)&f,sizeof(f));
             Serial.printf("LoRa TX binary (%d), %u bytes, CRC=0x%04X\n",rc,sizeof(f),f.crc);
             enter(syncedThisCycle ? State::SLEEP : State::WAIT_SERVER);
@@ -561,6 +570,7 @@ static void runStateMachine() {
         }
         case State::WAIT_SERVER: {
             String request;
+            digitalWrite(WIO_LORA_PIN_RF_SWITCH, HIGH);
             Serial.printf("Fenetre de requete serveur: %lu ms\n",
                           (unsigned long)settings.serverWindowMs);
             int16_t rc = radio.receive(request, 0, settings.serverWindowMs);
