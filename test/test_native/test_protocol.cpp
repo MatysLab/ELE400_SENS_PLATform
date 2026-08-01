@@ -7,11 +7,11 @@
 #include "SensorProtocol.h"
 
 static void test_layout(void) {
-    static_assert(sizeof(sensor_frame_t)==56,"LoRa protocol size changed");
+    static_assert(sizeof(sensor_frame_t)==92,"LoRa protocol size changed");
     static_assert(offsetof(sensor_frame_t,magic)==0,"magic offset");
     static_assert(offsetof(sensor_frame_t,unixTime)==8,"time offset");
     static_assert(offsetof(sensor_frame_t,statusBits)==43,"status offset");
-    static_assert(offsetof(sensor_frame_t,crc)==54,"CRC must be last");
+    static_assert(offsetof(sensor_frame_t,crc)==90,"CRC must be last");
 }
 static void test_crc(void) {
     const uint8_t check[]={'1','2','3','4','5','6','7','8','9'};

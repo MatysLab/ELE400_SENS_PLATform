@@ -9,7 +9,7 @@
 #include <Arduino.h>
 #include "Battery.h"
 struct AppSettings {
-    String wifiSsid, wifiPassword, ntpServer;
+    String wifiSsid, wifiPassword, ntpServer, deviceName;
     uint32_t sleepSeconds, serverWindowMs;
     float loraFrequency, loraBandwidth, batteryR1, batteryR2;
     int loraSpreading, loraCodingRate, loraSyncWord, loraPower;

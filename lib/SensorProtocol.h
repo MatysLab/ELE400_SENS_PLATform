@@ -12,7 +12,7 @@
 #include <limits.h>
 
 #define SENSOR_FRAME_MAGIC 0x534EU
-#define SENSOR_FRAME_VERSION 1U
+#define SENSOR_FRAME_VERSION 2U
 #define SENSOR_TIME_UNKNOWN UINT32_MAX
 
 #pragma pack(push, 1)
@@ -25,7 +25,7 @@ typedef struct {
     uint8_t configBits;
     uint16_t sleepSeconds;
     uint16_t dischargeMvPerHour;
-    uint32_t batteryMinutesLeft;
+    uint32_t batteryMinutesLeft; uint64_t hardwareId; char deviceName[28];
     uint16_t crc;
 } sensor_frame_t;
 #pragma pack(pop)

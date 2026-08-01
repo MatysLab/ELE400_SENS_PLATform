@@ -55,6 +55,17 @@ Configuration is stored in ESP32 NVS. Do not commit deployed Wi-Fi credentials t
 
 ## LoRa server commands
 
+## Pairing mode
+
+GPIO9/SW3 uses the ESP32-C3 internal pull-up. After the board has booted, hold
+the switch to GND for at least two seconds. The node resets its advertised name
+to `device-bind`, repeatedly broadcasts its factory eFuse identifier, accepts a
+name from the server, stores it in NVS, and waits for SW3 to return high before
+restarting in normal measurement mode.
+
+GPIO9 is also an ESP32-C3 strapping pin. Do not hold SW3 low while resetting or
+powering the board, because that can select the ROM download boot mode.
+
 The parent server may answer during the receive window with:
 
 ```text

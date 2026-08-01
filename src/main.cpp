@@ -91,6 +91,60 @@ static SX1262 radio = new Module(WIO_LORA_PIN_NSS, WIO_LORA_PIN_DIO1,
                                  loraSpi);
 static volatile uint8_t lastWifiDisconnectReason = 0;
 
+static String hardwareId() {
+    char value[17];
+    snprintf(value, sizeof(value), "%016llX", (unsigned long long)ESP.getEfuseMac());
+    return String(value);
+}
+
+static String percentDecode(const String &value) {
+    String decoded;
+    for (size_t i=0;i<value.length();++i) {
+        if (value[i]=='%' && i+2<value.length()) {
+            char hex[3]={value[i+1],value[i+2],0}; decoded+=(char)strtol(hex,nullptr,16); i+=2;
+        } else if (value[i]=='+') decoded+=' '; else decoded+=value[i];
+    }
+    return decoded;
+}
+
+static bool pairingRequested() {
+    if (digitalRead(PIN_ESP_BOOT) != LOW) return false;
+    const uint32_t start=millis();
+    while (digitalRead(PIN_ESP_BOOT)==LOW) {
+        if (millis()-start>=APP_PAIRING_HOLD_MS) return true;
+        delay(20);
+    }
+    return false;
+}
+
+static void runPairingMode() {
+    settings.deviceName="device-bind"; configSave(settings);
+    loraSpi.begin(WIO_LORA_PIN_SCK,WIO_LORA_PIN_MISO,WIO_LORA_PIN_MOSI,WIO_LORA_PIN_NSS);
+    pinMode(WIO_LORA_PIN_RF_SWITCH,OUTPUT); digitalWrite(WIO_LORA_PIN_RF_SWITCH,HIGH);
+    const int16_t beginResult=radio.begin(settings.loraFrequency,settings.loraBandwidth,
+        settings.loraSpreading,settings.loraCodingRate,settings.loraSyncWord,
+        settings.loraPower,8,1.8f);
+    Serial.printf("Pairing mode, radio=%d, id=%s\n",beginResult,hardwareId().c_str());
+    if (beginResult!=RADIOLIB_ERR_NONE) return;
+    while (true) {
+        String ready="PAIR_READY|"+hardwareId()+"|device-bind";
+        radio.transmit(ready);
+        String reply; const int16_t rc=radio.receive(reply,0,1500); reply.trim();
+        const String prefix="PAIR_SET|"+hardwareId()+"|";
+        if (rc==RADIOLIB_ERR_NONE && reply.startsWith(prefix)) {
+            const String name=percentDecode(reply.substring(prefix.length()));
+            if (name.length()>0 && name.length()<29) {
+                settings.deviceName=name; configSave(settings);
+                radio.transmit("PAIR_OK|"+hardwareId()+"|"+settings.deviceName);
+                Serial.printf("Paired as %s; return switch high\n",settings.deviceName.c_str());
+                while (digitalRead(PIN_ESP_BOOT)==LOW) delay(20);
+                delay(250); ESP.restart();
+            }
+        }
+        delay(500);
+    }
+}
+
 static void onWifiDisconnected(WiFiEvent_t event, WiFiEventInfo_t info) {
     (void)event;
     lastWifiDisconnectReason = info.wifi_sta_disconnected.reason;
@@ -490,6 +544,8 @@ static void runStateMachine() {
             f.sleepSeconds=min(settings.sleepSeconds,65535UL);
             f.dischargeMvPerHour=data.dischargeMvPerHour;
             f.batteryMinutesLeft=data.batteryMinutesLeft;
+            f.hardwareId=ESP.getEfuseMac();
+            strncpy(f.deviceName,settings.deviceName.c_str(),sizeof(f.deviceName)-1);
             f.crc=sensor_crc16((uint8_t*)&f,sizeof(f)-2);
             int16_t rc=radio.transmit((uint8_t*)&f,sizeof(f));
             Serial.printf("LoRa TX binary (%d), %u bytes, CRC=0x%04X\n",rc,sizeof(f),f.crc);
@@ -544,6 +600,8 @@ void setup() {
     Serial.printf("Reset reason: %d\n", (int)resetReason);
     Serial.printf("Wake-up cause: %d\n", esp_sleep_get_wakeup_cause());
     configLoad(settings);
+    pinMode(PIN_ESP_BOOT, INPUT_PULLUP);
+    if (pairingRequested()) runPairingMode();
     battery_set_divider(settings.batteryR1, settings.batteryR2);
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER && retainedEpoch > 0)
         retainedEpoch += settings.sleepSeconds;

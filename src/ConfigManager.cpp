@@ -17,7 +17,8 @@ void configSave(const AppSettings &c) {
     p.putInt("sf",c.loraSpreading); p.putInt("cr",c.loraCodingRate);
     p.putInt("sync",c.loraSyncWord); p.putInt("power",c.loraPower);
     p.putUInt("rxwin",c.serverWindowMs); p.putFloat("r1",c.batteryR1);
-    p.putFloat("r2",c.batteryR2); p.putInt("pmode",c.particleMode); p.end();
+    p.putFloat("r2",c.batteryR2); p.putInt("pmode",c.particleMode);
+    p.putString("devname",c.deviceName); p.end();
 }
 void configLoad(AppSettings &c) {
     p.begin("sensor",true);
@@ -27,7 +28,8 @@ void configLoad(AppSettings &c) {
     c.loraSpreading=p.getInt("sf",APP_LORA_SPREADING); c.loraCodingRate=p.getInt("cr",APP_LORA_CODING_RATE);
     c.loraSyncWord=p.getInt("sync",APP_LORA_SYNC_WORD); c.loraPower=p.getInt("power",APP_LORA_TX_POWER_DBM);
     c.serverWindowMs=p.getUInt("rxwin",30000); c.batteryR1=p.getFloat("r1",BATTERY_R1_OHMS);
-    c.batteryR2=p.getFloat("r2",BATTERY_R2_OHMS); c.particleMode=p.getInt("pmode",0); p.end();
+    c.batteryR2=p.getFloat("r2",BATTERY_R2_OHMS); c.particleMode=p.getInt("pmode",0);
+    c.deviceName=p.getString("devname","device-bind"); p.end();
 
     /* Migrate boards that retained the old placeholder values in NVS. */
     if (c.wifiSsid == "CHANGE_ME" || c.wifiSsid.isEmpty()) {
@@ -44,12 +46,14 @@ bool configSet(AppSettings &c, const String &keyIn, const String &v) {
     else if(k=="sync")c.loraSyncWord=strtol(v.c_str(),nullptr,0); else if(k=="power")c.loraPower=v.toInt();
     else if(k=="rxwindow")c.serverWindowMs=max(100L,v.toInt()); else if(k=="r1")c.batteryR1=v.toFloat();
     else if(k=="r2")c.batteryR2=v.toFloat(); else if(k=="pmode")c.particleMode=constrain(v.toInt(),0,2);
+    else if(k=="name" && v.length()>0 && v.length()<29)c.deviceName=v;
     else return false; return true;
 }
 static void show(const AppSettings&c) {
     Serial.println("\n--- CONFIGURATION 115200 BAUD ---");
     Serial.printf("ssid=%s\npassword=%s\nntp=%s\nsleep=%lu\n",c.wifiSsid.c_str(),c.wifiPassword.length()?"********":"",c.ntpServer.c_str(),(unsigned long)c.sleepSeconds);
     Serial.printf("frequency=%.3f\nbandwidth=%.1f\nsf=%d\ncr=%d\nsync=0x%02X\npower=%d\nrxwindow=%lu\nr1=%.0f\nr2=%.0f\npmode=%d\n",c.loraFrequency,c.loraBandwidth,c.loraSpreading,c.loraCodingRate,c.loraSyncWord,c.loraPower,(unsigned long)c.serverWindowMs,c.batteryR1,c.batteryR2,c.particleMode);
+    Serial.printf("name=%s\n",c.deviceName.c_str());
     Serial.println("pmode: 0=AUTO, 1=SPS30, 2=IPS7100\nshow | set cle valeur | save | defaults | run");
 }
 void configPanel(AppSettings&c,uint32_t window) {

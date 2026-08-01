@@ -30,5 +30,6 @@
 #define APP_LORA_CODING_RATE    7
 #define APP_LORA_SYNC_WORD      0x12
 #define APP_LORA_TX_POWER_DBM   14
+#define APP_PAIRING_HOLD_MS     2000U
 
 #endif
