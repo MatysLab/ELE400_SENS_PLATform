@@ -108,13 +108,21 @@ static String percentDecode(const String &value) {
 }
 
 static bool pairingRequested() {
-    if (digitalRead(PIN_ESP_BOOT) != LOW) return false;
+    /*
+     * GPIO8 is normally driven by the SX1262 BUSY output. For pairing only,
+     * the installer disconnects BUSY and pulls GPIO8 high. A normal BUSY line
+     * should settle low well before this five-second qualification completes.
+     */
+    pinMode(WIO_LORA_PIN_BUSY, INPUT);
     const uint32_t start=millis();
-    while (digitalRead(PIN_ESP_BOOT)==LOW) {
-        if (millis()-start>=APP_PAIRING_HOLD_MS) return true;
+    while (millis()-start<APP_PAIRING_DETECT_MS) {
+        if (digitalRead(WIO_LORA_PIN_BUSY)!=HIGH) return false;
         delay(20);
     }
-    return false;
+    Serial.println("Pairing selected; reconnect GPIO8 to SX1262 BUSY");
+    while (digitalRead(WIO_LORA_PIN_BUSY)==HIGH) delay(20);
+    delay(50);
+    return true;
 }
 
 static void runPairingMode() {
@@ -136,8 +144,7 @@ static void runPairingMode() {
             if (name.length()>0 && name.length()<29) {
                 settings.deviceName=name; configSave(settings);
                 radio.transmit("PAIR_OK|"+hardwareId()+"|"+settings.deviceName);
-                Serial.printf("Paired as %s; return switch high\n",settings.deviceName.c_str());
-                while (digitalRead(PIN_ESP_BOOT)==LOW) delay(20);
+                Serial.printf("Paired as %s\n",settings.deviceName.c_str());
                 delay(250); ESP.restart();
             }
         }
@@ -588,6 +595,8 @@ void setup() {
     Serial.begin(115200);
     delay(300);
     WiFi.onEvent(onWifiDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    configLoad(settings);
+    if (pairingRequested()) runPairingMode();
 
     /* Keep the USB serial console active and visibly confirm every boot. */
     for (uint8_t second = 1; second <= 10; ++second) {
@@ -599,9 +608,6 @@ void setup() {
     const esp_reset_reason_t resetReason = esp_reset_reason();
     Serial.printf("Reset reason: %d\n", (int)resetReason);
     Serial.printf("Wake-up cause: %d\n", esp_sleep_get_wakeup_cause());
-    configLoad(settings);
-    pinMode(PIN_ESP_BOOT, INPUT_PULLUP);
-    if (pairingRequested()) runPairingMode();
     battery_set_divider(settings.batteryR1, settings.batteryR2);
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER && retainedEpoch > 0)
         retainedEpoch += settings.sleepSeconds;

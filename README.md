@@ -57,14 +57,15 @@ Configuration is stored in ESP32 NVS. Do not commit deployed Wi-Fi credentials t
 
 ## Pairing mode
 
-GPIO9/SW3 uses the ESP32-C3 internal pull-up. After the board has booted, hold
-the switch to GND for at least two seconds. The node resets its advertised name
-to `device-bind`, repeatedly broadcasts its factory eFuse identifier, accepts a
-name from the server, stores it in NVS, and waits for SW3 to return high before
-restarting in normal measurement mode.
+GPIO8 normally connects to the SX1262 BUSY output. To request pairing, disconnect
+BUSY, pull GPIO8 high, and power or reset the node. After GPIO8 has remained high
+for five seconds, reconnect it to BUSY. The firmware waits for BUSY to settle low
+before initializing the radio, resets its advertised name to `device-bind`, and
+broadcasts its factory eFuse identifier. It accepts the server-assigned name,
+stores it in NVS, acknowledges the assignment, and restarts normally.
 
-GPIO9 is also an ESP32-C3 strapping pin. Do not hold SW3 low while resetting or
-powering the board, because that can select the ROM download boot mode.
+Never connect the external pull-up and the SX1262 BUSY output to GPIO8 at the
+same time. GPIO8 remains an input throughout detection to avoid output contention.
 
 The parent server may answer during the receive window with:
 
